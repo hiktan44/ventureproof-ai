@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { randomUUID } from "crypto";
+import { createHmac, randomBytes, randomUUID, timingSafeEqual } from "crypto";
 import { promises as fs } from "fs";
 import path from "path";
 import type { CreditLedgerEntry, Database, Idea, LoginMethod, LoginRecord, PaymentRecord, User } from "@/types/domain";
@@ -8,6 +8,9 @@ import { nowIso, uid } from "@/lib/utils";
 const dataDir = process.env.DATA_DIR || path.join(process.cwd(), ".data");
 const dataFile = path.join(dataDir, "ventureproof.json");
 const sessionCookie = "vp_session";
+const journalCookie = "vp_journal_session";
+const journalMaxAge = 15 * 60;
+const sessionKeyFile = path.join(dataDir, ".journal-session-key");
 const loginRetentionMs = 400 * 24 * 60 * 60 * 1000;
 
 const emptyDb: Database = {
@@ -102,6 +105,41 @@ export async function recordLogin(userId: string, method: LoginMethod) {
   }
 }
 
+async function readSessionKey() {
+  try {
+    const key = await fs.readFile(sessionKeyFile);
+    if (key.length !== 32) throw new Error("Oturum anahtarı okunamadı.");
+    return key;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+async function ensureSessionKey() {
+  const existing = await readSessionKey();
+  if (existing) return existing;
+  await fs.mkdir(dataDir, { recursive: true });
+  const temporaryPath = `${sessionKeyFile}.${randomUUID()}`;
+  const key = randomBytes(32);
+  await fs.writeFile(temporaryPath, key, { flag: "wx", mode: 0o600 });
+  try {
+    await fs.link(temporaryPath, sessionKeyFile);
+    return key;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    const concurrentKey = await readSessionKey();
+    if (!concurrentKey) throw error;
+    return concurrentKey;
+  } finally {
+    await fs.unlink(temporaryPath);
+  }
+}
+
+function signSession(value: string, key: Buffer) {
+  return createHmac("sha256", key).update(value).digest();
+}
+
 export async function getCurrentUser(): Promise<User | null> {
   const cookieStore = await cookies();
   const userId = cookieStore.get(sessionCookie)?.value;
@@ -127,11 +165,55 @@ export async function setSession(userId: string) {
     path: "/",
     maxAge: 60 * 60 * 24 * 30
   });
+  cookieStore.delete(journalCookie);
+}
+
+export function canReadLoginJournal(db: Database, user: User) {
+  if (!isAdminUser(db, user)) return false;
+  const allowedEmails = adminEmails();
+  if (allowedEmails.length) return allowedEmails.includes(user.email.toLowerCase());
+  // The existing admin UI can edit roles. When an explicit allowlist is absent,
+  // journal access stays with the application's original owner.
+  const originalOwner = [...db.users].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+  return originalOwner?.id === user.id;
+}
+
+export async function setLoginJournalSession(userId: string) {
+  const cookieStore = await cookies();
+  const expiresAt = Math.floor(Date.now() / 1000) + journalMaxAge;
+  const value = `${userId}.${expiresAt}`;
+  const key = await ensureSessionKey();
+  cookieStore.set(journalCookie, `${value}.${signSession(value, key).toString("hex")}`, {
+    httpOnly: true,
+    sameSite: "strict",
+    secure: process.env.NODE_ENV === "production",
+    path: "/",
+    maxAge: journalMaxAge
+  });
+}
+
+export async function requireLoginJournalSession() {
+  const admin = await requireAdminUser();
+  const db = await readDb();
+  if (!canReadLoginJournal(db, admin)) throw new Error("FORBIDDEN");
+  const cookieStore = await cookies();
+  const stored = cookieStore.get(journalCookie)?.value;
+  const match = stored?.match(/^([A-Za-z0-9_-]+)\.(\d{10})\.([a-f0-9]{64})$/);
+  if (!match) throw new Error("JOURNAL_REAUTH_REQUIRED");
+  const [, userId, expiresAt, signature] = match;
+  if (userId !== admin.id || Number(expiresAt) <= Math.floor(Date.now() / 1000)) {
+    throw new Error("JOURNAL_REAUTH_REQUIRED");
+  }
+  const key = await readSessionKey();
+  if (!key || !timingSafeEqual(Buffer.from(signature, "hex"), signSession(`${userId}.${expiresAt}`, key))) {
+    throw new Error("JOURNAL_REAUTH_REQUIRED");
+  }
 }
 
 export async function clearSession() {
   const cookieStore = await cookies();
   cookieStore.delete(sessionCookie);
+  cookieStore.delete(journalCookie);
 }
 
 export function publicUser(user: User) {

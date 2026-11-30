@@ -272,12 +272,81 @@ export default function AdminPage() {
           ) : null}
         </section>
 
+        {data && <LoginJournal />}
+
         <section className="mt-5 grid gap-5 xl:grid-cols-2">
           <LogTable title="Son kredi logları" rows={data?.ledger ?? []} users={data?.users ?? []} />
           <PaymentTable rows={data?.payments ?? []} />
         </section>
       </div>
     </main>
+  );
+}
+
+type LoginJournalPage = { events: { method: string; createdAt: string }[]; hasMore: boolean };
+
+function LoginJournal() {
+  const [page, setPage] = useState(1);
+  const [journal, setJournal] = useState<LoginJournalPage | null>(null);
+  const [error, setError] = useState(false);
+  const [reauthRequired, setReauthRequired] = useState(false);
+  const [forbidden, setForbidden] = useState(false);
+  const [reload, setReload] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch(`/api/admin/login-events?page=${page}`, { signal: controller.signal })
+      .then((response) => {
+        if (response.status === 401 && !controller.signal.aborted) setReauthRequired(true);
+        if (response.status === 403 && !controller.signal.aborted) setForbidden(true);
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then((result: LoginJournalPage) => {
+        if (!controller.signal.aborted) setJournal(result);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(true);
+      });
+    return () => controller.abort();
+  }, [page, reload]);
+
+  function navigate(nextPage: number) {
+    setJournal(null);
+    setError(false);
+    setReauthRequired(false);
+    setForbidden(false);
+    if (nextPage === page) setReload((value) => value + 1);
+    else setPage(nextPage);
+  }
+
+  return (
+    <section className="panel mt-5 p-5" aria-labelledby="login-journal-title">
+      <h2 id="login-journal-title" className="font-black">Giriş günlüğü</h2>
+      {reauthRequired ? <p role="alert" className="mt-3 text-sm text-coral">
+          Giriş günlüğünü açmak için <Link href="/auth?return=admin" className="font-bold underline">parolanızla yeniden giriş yapın</Link>.
+        </p> : forbidden ? <p role="alert" className="mt-3 text-sm text-coral">Bu yönetici hesabının giriş günlüğünü görüntüleme izni yok.</p>
+        : error ? <p role="alert" className="mt-3 text-sm text-coral">Giriş günlüğü yüklenemedi.</p>
+        : !journal ? <p role="status" className="mt-3 text-sm text-ink/60">Giriş kayıtları yükleniyor…</p>
+        : journal.events.length === 0 ? <p className="mt-3 text-sm text-ink/60">Giriş kaydı bulunamadı.</p>
+        : <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead><tr className="border-b border-line"><th className="py-2 pr-4" scope="col">Zaman</th><th scope="col">Yöntem</th></tr></thead>
+              <tbody>{journal.events.map(({ createdAt, method }, index) => (
+                <tr key={index} className="border-b border-line">
+                  <td className="whitespace-nowrap py-2 pr-4 font-mono tabular-nums"><time dateTime={createdAt}>{new Date(createdAt).toLocaleString("tr-TR")}</time></td>
+                  <td>{method === "register" ? "Kayıt" : method === "password" ? "Parola" : "Diğer"}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>}
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <button type="button" className="btn secondary" onClick={() => navigate(page - 1)} disabled={page === 1 || (!journal && !error)}>Önceki</button>
+        <span className="text-sm">Sayfa {page}</span>
+        <button type="button" className="btn secondary" onClick={() => navigate(page + 1)} disabled={!journal?.hasMore}>Sonraki</button>
+        <button type="button" className="btn ghost" onClick={() => navigate(1)} disabled={!journal && !error}>Yenile</button>
+      </div>
+    </section>
   );
 }
 

@@ -46,7 +46,8 @@ function AuthContent() {
       setError(data.error || t("auth.error"));
       return;
     }
-    const next = idea ? `/dashboard?idea=${encodeURIComponent(idea)}` : "/dashboard";
+    const next = searchParams.get("return") === "admin" && mode === "login" ? "/admin"
+      : idea ? `/dashboard?idea=${encodeURIComponent(idea)}` : "/dashboard";
     router.push(next);
   }
 

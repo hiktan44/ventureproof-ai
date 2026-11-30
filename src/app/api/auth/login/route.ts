@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { publicUser, readDb, recordLogin, setSession } from "@/lib/db";
+import { canReadLoginJournal, publicUser, readDb, recordLogin, setLoginJournalSession, setSession } from "@/lib/db";
 import { hashPassword } from "@/lib/utils";
 
 const schema = z.object({
@@ -17,5 +17,12 @@ export async function POST(request: Request) {
   }
   await setSession(user.id);
   await recordLogin(user.id, "password");
+  if (canReadLoginJournal(db, user)) {
+    try {
+      await setLoginJournalSession(user.id);
+    } catch {
+      console.warn("Giriş günlüğü oturumu oluşturulamadı.");
+    }
+  }
   return NextResponse.json({ user: publicUser(user) });
 }
