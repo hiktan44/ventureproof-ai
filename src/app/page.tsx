@@ -4,6 +4,7 @@ import Link from "next/link";
 import { ArrowRight, BadgeCheck, Brain, ChartNoAxesCombined, FileText, FlaskConical, Megaphone, ShieldCheck } from "lucide-react";
 import { MarketingNav } from "@/components/MarketingNav";
 import { PricingCards } from "@/components/PricingCards";
+import { VideoGuide } from "@/components/VideoGuide";
 import { ScoreRing } from "@/components/ScoreRing";
 import { useLanguage } from "@/lib/i18n";
 import type { ModuleKey } from "@/types/domain";
@@ -56,6 +57,7 @@ export default function Home() {
               <span className="chip">{t("home.freeCredits")}</span>
               <span className="chip">{t("home.noCard")}</span>
               <span className="chip">{t("home.marketModes")}</span>
+              <a href="#video-rehber" className="chip text-moss underline underline-offset-4">{t("videoGuide.link")}</a>
             </div>
           </div>
           <div id="report" className="panel p-5 shadow-soft">
@@ -100,6 +102,8 @@ export default function Home() {
             ))}
           </div>
         </section>
+
+        <VideoGuide />
 
         <section className="shell py-16">
           <div className="max-w-2xl">
